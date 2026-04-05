@@ -171,6 +171,38 @@ Key subcommands:
 - `researchclaw doctor` — Health check
 - `researchclaw init` / `researchclaw setup` — Initialize config
 
+## Experiment Modes
+
+| Mode | Description | Config |
+|------|-------------|--------|
+| `simulated` | LLM generates synthetic results (no code execution) | `experiment.mode: simulated` |
+| `sandbox` | Execute generated code locally via subprocess | `experiment.mode: sandbox` |
+| `docker` | Execute in domain-specific Docker containers (CUDA 12.4) | `experiment.mode: docker` |
+| `ssh_remote` | Execute on remote GPU server via SSH | `experiment.mode: ssh_remote` |
+| `colab_drive` | Google Colab integration | `experiment.mode: colab_drive` |
+| `agentic` | Route to OpenCode Beast Mode for complex experiments | `experiment.mode: agentic` |
+
+Domain-specific Dockerfiles live in `researchclaw/docker/` (biology, chemistry, physics, math, economics, generic).
+
+## Multi-Agent Subsystems
+
+- **CodeAgent** (`pipeline/code_agent.py`) — Multi-phase code generation with architecture planning, sequential generation, and AST validation
+- **BenchmarkAgent** (`agents/benchmark_agent/`) — Dataset and baseline selection (Surveyor, Selector, Acquirer, Validator sub-agents)
+- **FigureAgent** (`agents/figure_agent/`) — Figure generation (Planner, CodeGen, Renderer, Critic, Integrator sub-agents)
+- **VerifiedRegistry** (`pipeline/verified_registry.py`) — Anti-fabrication system ensuring experiment metrics in papers match actual results
+- **ExperimentRepair** (`pipeline/experiment_repair.py`) — Auto-diagnose and repair failed experiments (up to 10 rounds)
+
+## Pipeline Execution Flow
+
+1. Load config, detect hardware (GPU/MPS/CPU via `hardware.py`), validate paths
+2. For each of 23 stages: build LLM prompt → execute → validate outputs against `StageContract` → write checkpoint
+3. Gate stages (5, 9, 20) pause for approval (or auto-approve)
+4. Stage 15 (RESEARCH_DECISION) can PIVOT (→ stage 8) or REFINE (→ stage 13)
+5. Failed experiments trigger self-healing via `experiment_diagnosis.py` + `experiment_repair.py`
+6. Finalization exports LaTeX, BibTeX, charts, and a 4-layer citation verification report
+
+Checkpoints are written to `run_dir/checkpoint.json`; resume with `--from-stage`.
+
 ## Code Conventions
 
 - **No CI/CD workflows** in this repo currently — rely on local `pytest tests/` before pushing.
@@ -179,9 +211,13 @@ Key subcommands:
 - **Config loading**: Always use `RCConfig.load()` factory; never parse YAML manually.
 - **LLM calls**: Go through `LLMClient` (`researchclaw/llm/client.py`), never call APIs directly.
 - **Stage execution**: New stages must be registered in `_STAGE_EXECUTORS` dispatch table in `executor.py` and have a matching `StageContract` in `contracts.py`.
+- **Stage implementations**: Individual stage logic lives in `pipeline/stage_impls/` (e.g., `_topic.py`, `_literature.py`, `_paper_writing.py`).
 - **Code validation**: All generated experiment code passes through `validator.py` (AST + security scan) before execution.
 - **Encoding**: Always use UTF-8 for file I/O — several bug fixes address encoding issues on Windows.
 - **Cross-platform**: Code must work on Linux, macOS, and Windows. Guard `os.getuid()`/`os.getgid()` calls and handle Windows-specific path issues.
+- **Type hints**: Uses `from __future__ import annotations` throughout; dataclasses and enums are preferred.
+- **Null byte sanitization**: LLM responses are sanitized for null bytes before processing (see recent fix).
+- **Retry/backoff**: Bounded exponential backoff with caps — never unbounded retries.
 
 ## Key APIs
 
@@ -211,6 +247,28 @@ from researchclaw.adapters import AdapterBundle
 - One concern per PR
 - Ensure `pytest tests/` passes
 - Include tests for new functionality
+
+## Literature & Citation System
+
+- **Search sources**: OpenAlex, Semantic Scholar, arXiv (clients in `researchclaw/literature/`)
+- **4-layer citation verification** (`literature/verify.py`): arXiv ID check → CrossRef/DataCite DOI → Semantic Scholar title match → LLM relevance scoring
+- **Novelty scoring** (`literature/novelty.py`): Evaluates research novelty against existing work
+- **Caching**: Results cached in `.researchclaw_cache/` (gitignored)
+
+## Output Artifacts
+
+A completed run produces in `artifacts/<run-id>/`:
+
+```
+stage-1/ through stage-23/     # Per-stage outputs
+stage-10/experiment.py          # Generated experiment code
+stage-12/runs/run-1.json        # Execution results
+stage-14/experiment_summary.json # Aggregated metrics
+stage-14/results_table.tex       # LaTeX results table
+stage-17/paper_draft.md          # Full paper draft
+stage-22/charts/                 # Generated visualizations
+pipeline_summary.json            # Overall status
+```
 
 ## Sensitive Files (never commit)
 
